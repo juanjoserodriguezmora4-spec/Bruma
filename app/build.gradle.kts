@@ -13,8 +13,8 @@ android {
         applicationId = "com.bruma.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
-        versionName = "1.3.2"
+        versionCode = 9
+        versionName = "1.5.0"
     }
 
     // Firma: si existen los secretos del keystore se usan; si no, se firma con la clave de depuración.

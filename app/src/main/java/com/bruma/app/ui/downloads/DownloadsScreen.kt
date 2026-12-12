@@ -34,6 +34,7 @@ import com.bruma.app.container
 import com.bruma.app.data.db.DownloadEntity
 import com.bruma.app.data.db.DownloadState
 import com.bruma.app.data.db.TrackEntity
+import com.bruma.app.data.db.formatName
 import com.bruma.app.data.db.st
 import com.bruma.app.ui.common.BI
 import com.bruma.app.ui.common.EmptyState
@@ -193,13 +194,13 @@ private fun DownloadCard(
                         DownloadState.PROCESSING -> d.message ?: "Uniendo y añadiendo carátula…"
                         DownloadState.PAUSED, DownloadState.FAILED -> d.message ?: "En pausa"
                         DownloadState.COMPLETED -> "Listo · ${fmtBytes(d.totalBytes)}"
-                        else -> d.message ?: "${d.container}$q${d.platform?.let { " · $it" } ?: ""}"
+                        else -> d.message ?: "${d.formatName}$q${d.platform?.let { " · $it" } ?: ""}"
                     }
                 Text(
                     if (st == DownloadState.DOWNLOADING &&
                         d.message == null
                     ) {
-                        "${d.container}$q${d.platform?.let { " · $it" } ?: ""}"
+                        "${d.formatName}$q${d.platform?.let { " · $it" } ?: ""}"
                     } else {
                         status
                     },

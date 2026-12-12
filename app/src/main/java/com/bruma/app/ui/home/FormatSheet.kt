@@ -56,14 +56,12 @@ import com.bruma.app.ui.theme.LocalBruma
 import com.bruma.app.ui.theme.T
 
 private val VIDEO_FORMATS = listOf("MP4", "WEBM", "M4V")
-private val AUDIO_FORMATS = listOf("MP3", "M4A", "FLAC")
+private val AUDIO_FORMATS = listOf("ORIGINAL", "MP3", "FLAC", "WAV")
 
-private fun bitratesFor(format: String) =
-    when (format) {
-        "MP3" -> listOf(320, 192, 128)
-        "M4A" -> listOf(256, 160, 128)
-        else -> emptyList()
-    }
+private fun audioLabel(format: String) = if (format == "ORIGINAL") "Original" else format
+
+/** Solo MP3 tiene tasa de bits para elegir; los demás guardan lo que venga. */
+private fun bitratesFor(format: String) = if (format == "MP3") listOf(320, 192, 128) else emptyList()
 
 private fun qualityName(q: Int) =
     when (q) {
@@ -83,6 +81,7 @@ fun FormatSheet(
     onDownload: (Choice) -> Unit,
     loading: Boolean = false,
     loadError: String? = null,
+    owned: Owned = Owned(),
 ) {
     val c = LocalBruma.current
     val context = LocalContext.current
@@ -98,10 +97,23 @@ fun FormatSheet(
         mutableIntStateOf(qualities.firstOrNull { it <= settings.videoQuality && it != 0 } ?: qualities.first())
     }
     var vFormat by remember { mutableStateOf(settings.videoFormat) }
-    var aFormat by remember { mutableStateOf(settings.audioFormat) }
+    var aFormat by remember { mutableStateOf(settings.audioFormat.takeIf { it in AUDIO_FORMATS } ?: "ORIGINAL") }
     var aQuality by remember { mutableIntStateOf(settings.audioQuality) }
-    var selected by remember { mutableStateOf(info?.entries?.indices?.toSet() ?: emptySet()) }
     var createPlaylist by remember { mutableStateOf(true) }
+    var skipRepeated by remember { mutableStateOf(true) }
+
+    // Canciones de la lista que ya tienes (o ya están en cola) en el tipo elegido: vídeo o audio.
+    fun newIndices(video: Boolean): Set<Int> {
+        val entries = info?.entries ?: return emptySet()
+        return entries.indices.filterNot { owned.repeated(entries[it].url, video) }.toSet()
+    }
+    var selected by remember { mutableStateOf(newIndices(tab == 0)) }
+    val isVideoTab = tab == 0
+    LaunchedEffect(isVideoTab) { selected = newIndices(isVideoTab) }
+    val repeatedInList = playlist?.entries?.count { owned.repeated(it.url, isVideoTab) } ?: 0
+    val repeatedInBatch = if (info == null) batch.count { owned.repeated(it, isVideoTab) } else 0
+    val singleOwned = info != null && playlist == null && owned.has(info.url, isVideoTab)
+    val singleQueued = info != null && playlist == null && owned.queued(info.url, isVideoTab)
 
     // Cuando llegan los formatos reales, ajustar lo elegido si ya no existe (ej. el vídeo solo llega a 720p).
     LaunchedEffect(qualities) {
@@ -116,7 +128,16 @@ fun FormatSheet(
 
     val duration = info?.durationSec ?: 0
 
-    fun audioSize(kbps: Int): Long = if (aFormat == "FLAC") duration * 110_000L else kbps * duration * 125L
+    // Lo que trae YouTube: casi siempre Opus de 130–160 kbps.
+    val sourceKbps = (info?.sourceAudioKbps ?: 0).takeIf { it in 32..512 } ?: 140
+
+    fun audioSize(kbps: Int): Long =
+        when (aFormat) {
+            "ORIGINAL" -> sourceKbps * duration * 125L
+            "FLAC" -> duration * 110_000L // ~5–6 veces el Original
+            "WAV" -> duration * 192_000L // 48 kHz · 16 bits · estéreo, sin comprimir
+            else -> kbps * duration * 125L
+        }
     val estimated: Long =
         when {
             isList -> 0L
@@ -204,6 +225,47 @@ fun FormatSheet(
                 item { Notice(loadError, c.warn) }
             }
 
+            // Avisos de repetidas
+            if (singleQueued) {
+                item { Notice("Esto ya se está descargando. Míralo en Descargas.", c.warn) }
+            } else if (singleOwned) {
+                item {
+                    Notice(
+                        if (isVideoTab) {
+                            "Ya tienes este vídeo en tu biblioteca. Si lo descargas otra vez, quedará repetido."
+                        } else {
+                            "Ya tienes esta canción en tu biblioteca. Si la descargas otra vez, quedará repetida."
+                        },
+                        c.warn,
+                    )
+                }
+            }
+            if (repeatedInList > 0) {
+                item {
+                    Notice(
+                        if (repeatedInList == 1) {
+                            "1 canción de esta lista ya la tienes y quedó sin marcar. Márcala si quieres bajarla otra vez."
+                        } else {
+                            "$repeatedInList canciones de esta lista ya las tienes y quedaron sin marcar. Márcalas si quieres bajarlas otra vez."
+                        },
+                        c.warn,
+                    )
+                }
+            }
+            if (repeatedInBatch > 0) {
+                item {
+                    Notice(
+                        if (skipRepeated) {
+                            "$repeatedInBatch de estas ya las tienes o están en cola. No se volverán a descargar."
+                        } else {
+                            "$repeatedInBatch de estas ya las tienes o están en cola. Se descargarán otra vez."
+                        },
+                        c.warn,
+                        action = (if (skipRepeated) "Bajarlas igual" else "Saltarlas") to { skipRepeated = !skipRepeated },
+                    )
+                }
+            }
+
             item {
                 if (hasVideo) {
                     Segmented(listOf("Vídeo", "Solo audio"), tab, { tab = it })
@@ -236,7 +298,7 @@ fun FormatSheet(
                 item { Text("Formato", style = T.small, color = c.muted, modifier = Modifier.padding(top = 8.dp)) }
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        AUDIO_FORMATS.forEach { f -> Pill(f, aFormat == f, { aFormat = f }) }
+                        AUDIO_FORMATS.forEach { f -> Pill(audioLabel(f), aFormat == f, { aFormat = f }) }
                     }
                 }
                 if (bitrates.isNotEmpty()) {
@@ -258,16 +320,27 @@ fun FormatSheet(
                         }
                     }
                 }
-                val src = info?.sourceAudioKbps ?: 0
-                val warn =
-                    when {
-                        aFormat == "FLAC" && src in 1..400 ->
-                            "El audio original viene con compresión (~$src kbps). FLAC lo guarda sin más pérdida, pero no lo hace sonar mejor."
-                        bitrates.isNotEmpty() && src > 0 && aQuality > src + 16 ->
-                            "La fuente viene a ~$src kbps. Elegir $aQuality kbps no mejora el sonido, solo pesa más."
-                        else -> null
+                // Textos honestos: YouTube nunca da audio sin pérdida, así que convertir no mejora nada.
+                val note =
+                    when (aFormat) {
+                        "ORIGINAL" ->
+                            "Recomendado. Guarda el audio tal cual lo da YouTube (casi siempre Opus de 130–160 kbps, " +
+                                "archivo .opus), sin convertirlo: la mejor calidad que hay y el archivo más liviano."
+                        "MP3" ->
+                            "MP3 vuelve a comprimir el audio de YouTube: puede perder un poco y pesa más que Original. " +
+                                "Úsalo solo si algún aparato no reproduce .opus."
+                        "FLAC" ->
+                            "FLAC aquí no es calidad de CD: guarda el mismo audio de YouTube sin mejorarlo. " +
+                                "Suena igual que Original y pesa unas 5 veces más."
+                        else ->
+                            "WAV guarda el mismo audio de YouTube sin comprimir: suena igual que Original, " +
+                                "pesa unas 10 veces más (~11 MB por minuto) y no lleva carátula dentro del archivo."
                     }
-                if (warn != null) item { Notice(warn, c.warn) }
+                item { Notice(note, if (aFormat == "ORIGINAL") c.accent else c.warn) }
+                val src = info?.sourceAudioKbps ?: 0
+                if (aFormat == "MP3" && src > 0 && aQuality > src + 16) {
+                    item { Notice("La fuente viene a ~$src kbps. Elegir $aQuality kbps no mejora el sonido, solo pesa más.", c.warn) }
+                }
             }
 
             // Lista de reproducción: elegir elementos
@@ -314,6 +387,15 @@ fun FormatSheet(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
+                        val tag =
+                            when {
+                                owned.queued(e.url, isVideoTab) -> "En cola"
+                                owned.has(e.url, isVideoTab) -> "Ya la tienes"
+                                else -> null
+                            }
+                        if (tag != null) {
+                            Text(tag, style = T.tiny, color = c.warn, modifier = Modifier.padding(end = 6.dp))
+                        }
                         if (e.durationSec > 0) Text(fmtDuration(e.durationSec.toLong()), style = T.tiny, color = c.muted)
                     }
                 }
@@ -367,12 +449,16 @@ fun FormatSheet(
                 val count =
                     when {
                         info?.isPlaylist == true -> selected.size
-                        batch.isNotEmpty() -> batch.size
+                        batch.isNotEmpty() -> if (skipRepeated) batch.size - repeatedInBatch else batch.size
+                        singleQueued -> 0
                         else -> 1
                     }
                 val label =
                     when {
+                        singleQueued -> "Ya está en Descargas"
+                        batch.isNotEmpty() && count == 0 -> "Ya las tienes todas"
                         count > 1 || isList -> "Descargar $count elementos"
+                        singleOwned -> "Descargar otra vez"
                         estimated > 0 -> "Descargar · ${fmtBytes(estimated)}"
                         else -> "Descargar"
                     }
@@ -393,14 +479,15 @@ fun FormatSheet(
                                 quality =
                                     if (video) {
                                         quality
-                                    } else if (aFormat == "FLAC") {
-                                        0
-                                    } else {
+                                    } else if (aFormat == "MP3") {
                                         aQuality
+                                    } else {
+                                        0
                                     },
                                 estimated = estimated,
                                 entries = info?.entries?.filterIndexed { i, _ -> i in selected } ?: emptyList(),
                                 createPlaylist = createPlaylist,
+                                skipRepeated = skipRepeated,
                             ),
                         )
                     },

@@ -280,7 +280,21 @@ class DownloadWorker(
                 val label =
                     when {
                         d.isVideo -> if (d.quality > 0) "${d.container} · ${d.quality}p" else d.container
-                        d.container == "FLAC" -> "FLAC · sin pérdida"
+                        d.container == "ORIGINAL" -> {
+                            val ac = info?.str("acodec")?.lowercase().orEmpty()
+                            val codec =
+                                when {
+                                    ac.startsWith("opus") -> "Opus"
+                                    ac.startsWith("mp4a") || ac.startsWith("aac") -> "AAC"
+                                    ac.startsWith("mp3") -> "MP3"
+                                    ac.startsWith("vorbis") -> "Vorbis"
+                                    else -> media.extension.uppercase()
+                                }
+                            val abr = info?.optDouble("abr", 0.0)?.takeIf { !it.isNaN() && it > 0 }?.toInt()
+                            listOfNotNull("Original", codec, abr?.let { "$it kbps" }).joinToString(" · ")
+                        }
+                        // Ojo: convertido desde un audio con pérdida, no es calidad de CD.
+                        d.container == "FLAC" || d.container == "WAV" -> "${d.container} · convertido"
                         d.quality > 0 -> "${d.container} · ${d.quality} kbps"
                         else -> d.container
                     }

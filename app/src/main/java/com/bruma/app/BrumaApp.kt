@@ -28,6 +28,7 @@ class BrumaApp : Application() {
             runCatching { Engine.ensureInit(this@BrumaApp) }
         }
         EngineUpdateWorker.schedule(this)
+        container.appScope.launch { runCatching { container.settings.useOriginalAudioOnce() } }
         // Si quedaron canciones en cola (por ejemplo tras reiniciar el celular), retomarlas.
         container.appScope.launch { runCatching { container.downloads.dispatch() } }
     }

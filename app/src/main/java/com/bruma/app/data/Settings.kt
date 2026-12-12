@@ -18,7 +18,7 @@ val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "se
 data class AppSettings(
     val videoQuality: Int = 1080,
     val videoFormat: String = "MP4",
-    val audioFormat: String = "MP3",
+    val audioFormat: String = "ORIGINAL",
     val audioQuality: Int = 320,
     val maxConcurrent: Int = 3,
     val wifiOnly: Boolean = false,
@@ -58,6 +58,9 @@ class SettingsRepository(
         val NOTIF_ASKED = booleanPreferencesKey("notif_asked")
         val ENGINE_VERSION = stringPreferencesKey("engine_version")
         val ENGINE_CHECKED_AT = longPreferencesKey("engine_checked_at")
+
+        /** Marca que ya se pasó el audio por defecto a "Original" (versión 1.5.0). */
+        val AUDIO_ORIGINAL_SET = booleanPreferencesKey("audio_original_set")
     }
 
     val flow: Flow<AppSettings> =
@@ -66,7 +69,8 @@ class SettingsRepository(
             AppSettings(
                 videoQuality = p[VIDEO_QUALITY] ?: d.videoQuality,
                 videoFormat = p[VIDEO_FORMAT] ?: d.videoFormat,
-                audioFormat = p[AUDIO_FORMAT] ?: d.audioFormat,
+                // M4A ya no se ofrece: convertía el Opus de YouTube a AAC sin ganar nada.
+                audioFormat = (p[AUDIO_FORMAT] ?: d.audioFormat).let { if (it == "M4A") "ORIGINAL" else it },
                 audioQuality = p[AUDIO_QUALITY] ?: d.audioQuality,
                 maxConcurrent = p[MAX_CONCURRENT] ?: d.maxConcurrent,
                 wifiOnly = p[WIFI_ONLY] ?: d.wifiOnly,
@@ -86,6 +90,19 @@ class SettingsRepository(
         }
 
     suspend fun current(): AppSettings = flow.first()
+
+    /**
+     * Una sola vez: deja "Original (sin convertir)" como audio por defecto, aunque antes
+     * hubieras elegido FLAC o MP3. Después puedes cambiarlo en Ajustes y se respeta.
+     */
+    suspend fun useOriginalAudioOnce() {
+        context.dataStore.edit { p ->
+            if (p[AUDIO_ORIGINAL_SET] != true) {
+                p[AUDIO_FORMAT] = "ORIGINAL"
+                p[AUDIO_ORIGINAL_SET] = true
+            }
+        }
+    }
 
     suspend fun <T> set(
         key: Preferences.Key<T>,

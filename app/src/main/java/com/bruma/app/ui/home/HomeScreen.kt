@@ -55,6 +55,7 @@ import com.bruma.app.data.SettingsRepository
 import com.bruma.app.data.db.DownloadEntity
 import com.bruma.app.data.db.DownloadState
 import com.bruma.app.data.db.TrackEntity
+import com.bruma.app.data.db.formatName
 import com.bruma.app.data.db.st
 import com.bruma.app.engine.SearchKind
 import com.bruma.app.engine.SearchPlatform
@@ -98,6 +99,7 @@ fun HomeScreen(
     val recent by vm.recent.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val discover by vm.discover.collectAsStateWithLifecycle()
+    val owned by vm.owned.collectAsStateWithLifecycle()
 
     // Las recomendaciones se cargan al abrir Inicio (y se reutilizan durante 2 horas).
     LaunchedEffect(Unit) { vm.loadDiscover() }
@@ -248,6 +250,7 @@ fun HomeScreen(
                                 r,
                                 loading = ui.openingUrl == r.url,
                                 checked = if (selectable) r.url in ui.selected else null,
+                                owned = !r.isPlaylist && owned.any(r.url),
                             ) {
                                 if (selectable) vm.toggleSelected(r.url) else vm.openResult(r)
                             }
@@ -379,6 +382,7 @@ fun HomeScreen(
             onDismiss = vm::closeSheet,
             loading = ui.loadingFormats,
             loadError = ui.formatsError,
+            owned = owned,
             onDownload = { choice ->
                 gate {
                     vm.download(choice)
@@ -538,7 +542,7 @@ private fun MiniDownload(
             Text(d.title, style = T.title, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row {
                 Text(
-                    "${d.container}" + if (d.quality > 0) " · ${d.quality}${if (d.kind == "VIDEO") "p" else " kbps"}" else "",
+                    d.formatName + if (d.quality > 0) " · ${d.quality}${if (d.kind == "VIDEO") "p" else " kbps"}" else "",
                     style = T.tiny,
                     color = c.muted,
                     modifier = Modifier.weight(1f),
@@ -574,6 +578,7 @@ private fun ResultRow(
     r: SearchResult,
     loading: Boolean,
     checked: Boolean? = null,
+    owned: Boolean = false,
     onClick: () -> Unit,
 ) {
     val c = LocalBruma.current
@@ -631,6 +636,7 @@ private fun ResultRow(
                     fmtViews(r.views).ifBlank { null },
                 ).joinToString(" · ")
             if (sub.isNotBlank()) Text(sub, style = T.tiny, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (owned && !loading) Text("✓ Ya la tienes", style = T.tiny, color = c.accent)
             if (loading) Text(if (r.isPlaylist) "Leyendo canciones…" else "Buscando formatos…", style = T.tiny, color = c.accent)
         }
         if (checked != null) {

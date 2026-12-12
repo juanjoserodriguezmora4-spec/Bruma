@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.provider.MediaStore
+import android.webkit.MimeTypeMap
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -59,8 +60,15 @@ class ConcurrencyGate {
 }
 
 object Mime {
-    fun of(ext: String): String =
-        when (ext.lowercase()) {
+    fun of(ext: String): String {
+        val e = ext.lowercase()
+        // Para Opus/Ogg se usa el tipo que el propio Android asocia a la extensión: así
+        // MediaStore no le cambia el nombre al archivo (por ejemplo a "canción.opus.ogg").
+        if (e == "opus" || e == "ogg") {
+            val sys = runCatching { MimeTypeMap.getSingleton().getMimeTypeFromExtension(e) }.getOrNull()
+            if (sys != null && sys.startsWith("audio/")) return sys
+        }
+        return when (e) {
             "mp4" -> "video/mp4"
             "m4v" -> "video/x-m4v"
             "webm" -> "video/webm"
@@ -69,9 +77,10 @@ object Mime {
             "m4a" -> "audio/mp4"
             "flac" -> "audio/flac"
             "opus", "ogg" -> "audio/ogg"
-            "wav" -> "audio/wav"
+            "wav" -> "audio/x-wav"
             else -> "application/octet-stream"
         }
+    }
 }
 
 /** Guarda el archivo terminado en la carpeta pública (Música o Películas) para que otras apps lo vean. */
@@ -82,7 +91,11 @@ object MediaSaver {
         isVideo: Boolean,
         folder: String,
     ): Uri {
-        val mime = Mime.of(src.extension)
+        // Android 8 y 9 no reconocen ".opus" como música: ahí se guarda como ".ogg" (mismo contenido).
+        val ext =
+            if (src.extension.equals("opus", true) && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) "ogg" else src.extension
+        val name = "${src.nameWithoutExtension}.$ext"
+        val mime = Mime.of(ext)
         val sub = folder.trim().ifBlank { "Bruma" }
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = context.contentResolver
@@ -94,7 +107,7 @@ object MediaSaver {
                 }
             val values =
                 ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, src.name)
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
                     put(MediaStore.MediaColumns.MIME_TYPE, mime)
                     put(
                         MediaStore.MediaColumns.RELATIVE_PATH,
@@ -121,9 +134,9 @@ object MediaSaver {
                     if (isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_MUSIC,
                 )
             val dir = File(base, sub).apply { mkdirs() }
-            var dest = File(dir, src.name)
+            var dest = File(dir, name)
             var n = 1
-            while (dest.exists()) dest = File(dir, "${src.nameWithoutExtension} ($n).${src.extension}").also { n++ }
+            while (dest.exists()) dest = File(dir, "${src.nameWithoutExtension} ($n).$ext").also { n++ }
             src.copyTo(dest)
             MediaScannerConnection.scanFile(context, arrayOf(dest.absolutePath), arrayOf(mime), null)
             Uri.fromFile(dest)

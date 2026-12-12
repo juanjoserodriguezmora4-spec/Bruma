@@ -17,7 +17,7 @@ data class DownloadEntity(
     val platform: String? = null,
     /** VIDEO o AUDIO */
     val kind: String,
-    /** MP4, WEBM, M4V, MP3, M4A o FLAC */
+    /** Vídeo: MP4, WEBM o M4V. Audio: ORIGINAL (sin convertir), MP3, FLAC o WAV (M4A en descargas viejas). */
     val container: String,
     /** Altura en píxeles (vídeo) o kbps (audio). 0 = calidad original. */
     val quality: Int,
@@ -44,6 +44,9 @@ val DownloadEntity.st: DownloadState
     get() = runCatching { DownloadState.valueOf(state) }.getOrDefault(DownloadState.FAILED)
 
 val DownloadEntity.isVideo: Boolean get() = kind == "VIDEO"
+
+/** Nombre del formato para mostrar en pantalla. */
+val DownloadEntity.formatName: String get() = if (container == "ORIGINAL") "Original" else container
 
 /** Un archivo descargado que forma parte de la biblioteca. */
 @Entity(tableName = "tracks")

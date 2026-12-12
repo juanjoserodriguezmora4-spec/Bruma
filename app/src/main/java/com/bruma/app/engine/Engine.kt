@@ -409,11 +409,22 @@ object Engine {
             req.addOption("-S", sort)
             req.addOption("-f", "bv*+ba/b")
             req.addOption("--merge-output-format", if (d.container == "WEBM") "webm" else "mp4")
+        } else if (d.container == "ORIGINAL") {
+            // El mejor audio tal cual lo da la página, sin volver a comprimirlo.
+            // En YouTube se prefiere Opus y se evitan las versiones "drc" (volumen aplastado).
+            val youtube = d.url.contains("youtu", ignoreCase = true)
+            req.addOption(
+                "-f",
+                if (youtube) "ba[acodec=opus][format_id!*=drc]/ba[acodec=opus]/ba[format_id!*=drc]/ba/b" else "ba/b",
+            )
+            req.addOption("-x")
+            // "best" = no convertir: solo se cambia de envase (webm → .opus, AAC → .m4a), sin tocar el sonido.
+            req.addOption("--audio-format", "best")
         } else {
             req.addOption("-f", "ba/b")
             req.addOption("-x")
             req.addOption("--audio-format", d.container.lowercase())
-            if (d.container != "FLAC" && d.quality > 0) req.addOption("--audio-quality", "${d.quality}K")
+            if (d.container != "FLAC" && d.container != "WAV" && d.quality > 0) req.addOption("--audio-quality", "${d.quality}K")
         }
 
         if (s.embedMetadata) {
@@ -437,7 +448,8 @@ object Engine {
             }
             req.addOption("--write-thumbnail")
             req.addOption("--convert-thumbnails", "jpg")
-            if (!(d.isVideo && d.container == "WEBM")) req.addOption("--embed-thumbnail")
+            // WEBM y WAV no admiten carátula incrustada: yt-dlp fallaría al intentarlo.
+            if (!(d.isVideo && d.container == "WEBM") && d.container != "WAV") req.addOption("--embed-thumbnail")
             if (!d.isVideo && s.cropCover) {
                 // Recorta la miniatura (16:9) a un cuadrado centrado para usarla como carátula.
                 req.addOption(

@@ -8,6 +8,7 @@ import com.bruma.app.data.AppSettings
 import com.bruma.app.data.db.DownloadEntity
 import com.bruma.app.data.db.DownloadState
 import com.bruma.app.data.db.TrackEntity
+import com.bruma.app.data.db.isVideo
 import com.bruma.app.data.db.st
 import com.bruma.app.engine.Discover
 import com.bruma.app.engine.DiscoverSection
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -103,6 +105,8 @@ data class Choice(
     val estimated: Long,
     val entries: List<PlaylistEntry> = emptyList(),
     val createPlaylist: Boolean = false,
+    /** En descargas de varias canciones: no volver a bajar las que ya tienes o están en cola. */
+    val skipRepeated: Boolean = true,
 )
 
 private val ACTIVE =
@@ -138,6 +142,20 @@ class HomeViewModel(
         c.library.tracks
             .map { it.take(4) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** Lo que ya tienes o ya está en cola, para avisar antes de descargarlo otra vez. */
+    val owned: StateFlow<Owned> =
+        combine(c.library.tracks, c.downloads.all) { tracks, downloads ->
+            val (vids, auds) = tracks.partition { it.isVideo }
+            val queued = downloads.filter { it.st in ACTIVE }
+            val (qv, qa) = queued.partition { it.isVideo }
+            Owned(
+                audio = auds.mapNotNull { mediaKey(it.sourceUrl) }.toSet(),
+                video = vids.mapNotNull { mediaKey(it.sourceUrl) }.toSet(),
+                queuedAudio = qa.mapNotNull { mediaKey(it.url) }.toSet(),
+                queuedVideo = qv.mapNotNull { mediaKey(it.url) }.toSet(),
+            )
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, Owned())
 
     val settings: StateFlow<AppSettings> =
         c.settings.flow
@@ -575,6 +593,9 @@ class HomeViewModel(
         viewModelScope.launch {
             val kind = if (choice.video) "VIDEO" else "AUDIO"
             val info = state.info
+            val have = owned.value
+
+            fun skip(url: String) = choice.skipRepeated && have.repeated(url, choice.video)
             val items =
                 when {
                     info != null && info.isPlaylist -> {
@@ -619,7 +640,7 @@ class HomeViewModel(
                             ),
                         )
                     state.batchItems.isNotEmpty() ->
-                        state.batchItems.map { r ->
+                        state.batchItems.filterNot { r -> skip(r.url) }.map { r ->
                             DownloadEntity(
                                 url = r.url,
                                 title = r.title,
@@ -632,11 +653,11 @@ class HomeViewModel(
                             )
                         }
                     else ->
-                        state.batch.map { u ->
+                        state.batch.filterNot { u -> skip(u) }.map { u ->
                             DownloadEntity(url = u, title = u, kind = kind, container = choice.container, quality = choice.quality)
                         }
                 }
-            c.downloads.enqueue(items)
+            if (items.isNotEmpty()) c.downloads.enqueue(items)
             _ui.update {
                 it.copy(
                     info = null,

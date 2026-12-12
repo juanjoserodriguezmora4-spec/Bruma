@@ -76,9 +76,23 @@ private data class Picker(
     val onPick: (Int) -> Unit,
 )
 
-private val AUDIO_DEFAULTS = listOf("MP3" to 320, "MP3" to 192, "MP3" to 128, "M4A" to 256, "M4A" to 160, "M4A" to 128, "FLAC" to 0)
+private val AUDIO_DEFAULTS =
+    listOf(
+        "ORIGINAL" to 0,
+        "MP3" to 320,
+        "MP3" to 192,
+        "MP3" to 128,
+        "FLAC" to 0,
+        "WAV" to 0,
+    )
 
-private fun audioName(p: Pair<String, Int>) = if (p.first == "FLAC") "FLAC · sin pérdida" else "${p.first} · ${p.second} kbps"
+private fun audioName(p: Pair<String, Int>) =
+    when (p.first) {
+        "ORIGINAL" -> "Original · sin convertir (recomendado)"
+        "FLAC" -> "FLAC · mismo sonido que Original, pesa más"
+        "WAV" -> "WAV · mismo sonido, pesa mucho y sin carátula"
+        else -> "${p.first} · ${p.second} kbps"
+    }
 
 @Composable
 fun SettingsScreen() {
@@ -138,7 +152,7 @@ fun SettingsScreen() {
                             Picker("Formato de vídeo", opts, opts.indexOf(s.videoFormat)) { set(SettingsRepository.VIDEO_FORMAT, opts[it]) }
                     }
                     Divider()
-                    val current = s.audioFormat to (if (s.audioFormat == "FLAC") 0 else s.audioQuality)
+                    val current = s.audioFormat to (if (s.audioFormat == "MP3") s.audioQuality else 0)
                     ValueRow(BI.Music, "Audio por defecto", audioName(current)) {
                         picker =
                             Picker("Audio por defecto", AUDIO_DEFAULTS.map(::audioName), AUDIO_DEFAULTS.indexOf(current)) {
